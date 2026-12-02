@@ -18,15 +18,22 @@ module.exports = async (req, res) => {
     const k = String(req.query.k || "").replace(/\.jpg$/i, "");
     const p = JSON.parse(Buffer.from(k, "base64url").toString("utf8"));
     const id = String(p.f || "");
-    const u = new URL(String(p.u || ""));
     if (!/^my_[A-Za-z0-9_]+$/.test(id) || !WINDOWS[id]) throw new Error("bad frame");
-    if (u.hostname !== "firebasestorage.googleapis.com") throw new Error("bad host");
-    u.port = "";
-    const [photo, frame] = await Promise.all([get(u.toString()), get(FRAME_BASE + id + ".png")]);
+    const urls = (Array.isArray(p.u) ? p.u : [p.u]).slice(0, WINDOWS[id].length).map((x) => {
+      const uu = new URL(String(x || ""));
+      if (uu.hostname !== "firebasestorage.googleapis.com") throw new Error("bad host");
+      uu.port = "";
+      return uu.toString();
+    });
+    if (!urls.length) throw new Error("no photo");
+    const [photos, frame] = await Promise.all([Promise.all(urls.map(get)), get(FRAME_BASE + id + ".png")]);
     const meta = await sharp(frame).metadata();
     const layers = [];
-    for (const [x, y, w, h] of WINDOWS[id]) {
-      const buf = await sharp(photo).rotate().resize(w, h, { fit: "cover", position: "centre" }).toBuffer();
+    for (let i = 0; i < WINDOWS[id].length; i++) {
+      const [x, y, w, h] = WINDOWS[id][i];
+      const buf = photos[i]
+        ? await sharp(photos[i]).rotate().resize(w, h, { fit: "cover", position: "centre" }).toBuffer()
+        : await sharp({ create: { width: w, height: h, channels: 3, background: "#f6dce7" } }).png().toBuffer();
       layers.push({ input: buf, left: x, top: y });
     }
     layers.push({ input: frame, left: 0, top: 0 });
