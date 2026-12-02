@@ -5,6 +5,7 @@ const FRAME_BASE = "https://hachlo.github.io/photobooth/";
 const WINDOWS = {
   my_4o_01: [[64, 64, 455, 455], [562, 64, 455, 455], [64, 562, 455, 455], [562, 562, 455, 455]],
   my_hk_01: [[93, 274, 821, 874]],
+  my_toion_01: [[0, 0, 1080, 1389]],
 };
 
 async function get(url) {
