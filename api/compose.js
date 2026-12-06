@@ -1,4 +1,5 @@
 const sharp = require("sharp");
+const crypto = require("crypto");
 
 const FRAME_BASE = "https://hachlo.github.io/photobooth/";
 // Vị trí các ô trống của từng khung: [x, y, rộng, cao]
@@ -15,6 +16,26 @@ const WINDOWS = {
   ],
 };
 
+const PB_KEY = process.env.PB_KEY || "";   // trùng PB_KEY trong script; đặt trong Vercel → Environment Variables
+function pbDecrypt(k) {
+  const raw = Buffer.from(k, "base64url");
+  if (raw.length < 12 + 16 + 2) throw new Error("bad link");
+  const nonce = raw.subarray(0, 12), tag = raw.subarray(raw.length - 16), ct = raw.subarray(12, raw.length - 16);
+  const kE = crypto.createHmac("sha256", PB_KEY).update("enc").digest();
+  const kM = crypto.createHmac("sha256", PB_KEY).update("mac").digest();
+  const want = crypto.createHmac("sha256", kM).update(Buffer.concat([nonce, ct])).digest().subarray(0, 16);
+  if (!crypto.timingSafeEqual(want, tag)) throw new Error("bad link");
+  const pt = Buffer.alloc(ct.length);
+  for (let i = 0; i < ct.length; i += 32) {
+    const ctr = Buffer.from([(i / 32) >> 8 & 255, (i / 32) & 255]);
+    const ks = crypto.createHmac("sha256", kE).update(Buffer.concat([nonce, ctr])).digest();
+    for (let j = 0; j < 32 && i + j < ct.length; j++) pt[i + j] = ct[i + j] ^ ks[j];
+  }
+  const o = JSON.parse(pt.toString("utf8"));
+  if (!o.e || Date.now() > o.e) throw new Error("link expired");
+  return o.d;
+}
+
 async function get(url) {
   const r = await fetch(url);
   if (!r.ok) throw new Error("fetch " + r.status);
@@ -24,7 +45,8 @@ async function get(url) {
 module.exports = async (req, res) => {
   try {
     const k = String(req.query.k || "").replace(/\.jpg$/i, "");
-    const p = JSON.parse(Buffer.from(k, "base64url").toString("utf8"));
+    if (!PB_KEY) throw new Error("server chua cau hinh");
+    const p = pbDecrypt(k);
     const id = String(p.f || "");
     if (!/^my_[A-Za-z0-9_]+$/.test(id) || !WINDOWS[id]) throw new Error("bad frame");
     const urls = (Array.isArray(p.u) ? p.u : [p.u]).slice(0, WINDOWS[id].length).map((x) => {
@@ -48,7 +70,7 @@ module.exports = async (req, res) => {
     const out = await sharp({ create: { width: meta.width, height: meta.height, channels: 3, background: "#ffffff" } })
       .composite(layers).jpeg({ quality: 92 }).toBuffer();
     res.setHeader("Content-Type", "image/jpeg");
-    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.setHeader("Cache-Control", "private, no-store");
     res.status(200).send(out);
   } catch (e) {
     res.status(500).send("error: " + e.message);
